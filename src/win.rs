@@ -5,15 +5,18 @@ use std::ffi::c_void;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    GetLastError, LocalFree, BOOL, ERROR_ALREADY_EXISTS, HLOCAL, HWND, LPARAM, POINT, RECT,
-    WPARAM,
+    CloseHandle, GetLastError, LocalFree, BOOL, ERROR_ALREADY_EXISTS, HANDLE, HLOCAL, HWND, LPARAM,
+    POINT, RECT, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB,
 };
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{
+    CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForMultipleObjects, EVENT_MODIFY_STATE,
+    INFINITE,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow,
@@ -62,6 +65,37 @@ pub fn play_wav(data: &'static [u8]) {
     if !ok.as_bool() {
         log::warn!("não foi possível tocar o aviso sonoro");
     }
+}
+
+/// Cria um evento nomeado de reset automático e devolve o handle como
+/// `isize` (para poder atravessar threads). `None` se falhar.
+pub fn create_event(name: &str) -> Option<isize> {
+    let name = wide(name);
+    unsafe {
+        CreateEventW(None, BOOL(0), BOOL(0), PCWSTR(name.as_ptr()))
+            .ok()
+            .map(|h| h.0 as isize)
+    }
+}
+
+/// Sinaliza um evento nomeado de outro processo. Sem efeito se ninguém o
+/// criou (a barra não está rodando).
+pub fn signal_event(name: &str) {
+    let name = wide(name);
+    unsafe {
+        if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, BOOL(0), PCWSTR(name.as_ptr())) {
+            let _ = SetEvent(ev);
+            let _ = CloseHandle(ev);
+        }
+    }
+}
+
+/// Bloqueia até um dos eventos disparar e devolve o índice dele.
+pub fn wait_any(events: &[isize]) -> Option<usize> {
+    let handles: Vec<HANDLE> = events.iter().map(|&e| HANDLE(e as *mut c_void)).collect();
+    let r = unsafe { WaitForMultipleObjects(&handles, BOOL(0), INFINITE) };
+    let i = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
+    (i < events.len()).then_some(i)
 }
 
 /// Fora do Alt-Tab e sem roubar o foco de quem está trabalhando.
@@ -133,7 +167,15 @@ pub fn place(hwnd: isize, x: Option<i32>, y: Option<i32>) {
         }
     };
     unsafe {
-        let _ = SetWindowPos(h(hwnd), HWND_TOPMOST, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
+        let _ = SetWindowPos(
+            h(hwnd),
+            HWND_TOPMOST,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOSIZE,
+        );
     }
 }
 
@@ -145,7 +187,11 @@ pub fn left_button_down() -> bool {
 
 pub enum MenuItem<'a> {
     Info(&'a str),
-    Action { id: u32, text: &'a str, checked: bool },
+    Action {
+        id: u32,
+        text: &'a str,
+        checked: bool,
+    },
     Separator,
 }
 
@@ -169,7 +215,11 @@ pub fn popup_menu(hwnd: isize, items: &[MenuItem]) -> u32 {
                 MenuItem::Action { id, text, checked } => {
                     texts.push(wide(text));
                     let p = PCWSTR(texts.last().unwrap().as_ptr());
-                    let flags = if *checked { MF_STRING | MF_CHECKED } else { MF_STRING };
+                    let flags = if *checked {
+                        MF_STRING | MF_CHECKED
+                    } else {
+                        MF_STRING
+                    };
                     let _ = AppendMenuW(menu, flags, *id as usize, p);
                 }
             }

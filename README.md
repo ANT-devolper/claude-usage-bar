@@ -34,9 +34,11 @@ cargo run --release
   - Usar a conta atual do Claude Code;
   - Iniciar com o Windows;
   - Avisos sonoros (ligado por padrão);
+  - Avisar quando o Claude Code terminar;
   - Sair.
 - A posição e a largura são lembradas.
 - **Avisos sonoros:** um alerta curto quando a barra fica âmbar (50%) e outro, mais alto e insistente, quando fica vermelha (85%). Toca só quando o nível sobe, inclusive na primeira leitura depois de abrir o app se ele já estiver âmbar ou vermelho. Os sons são gerados pelo próprio app.
+- **Avisar quando o Claude Code terminar:** marcar o item do menu grava dois hooks (`Stop` e `Notification`) em `~/.claude/settings.json`, sem mexer no resto do arquivo; desmarcar remove só os do app. Cada hook roda `usage-bar-rs.exe --hook stop|notification`, que apenas sinaliza a barra e sai. Um som suave avisa que o Claude terminou e outro, de dois toques e uma nota alta, que ele precisa de você (permissão ou resposta). A barra precisa estar aberta para tocar. Se mover o exe, desmarque e marque o item de novo para atualizar o caminho.
 
 ## Como a conta é lida
 

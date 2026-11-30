@@ -11,6 +11,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use crate::alert;
 use crate::fmt::{self, Level};
 use crate::geom;
+use crate::hook;
 use crate::store::{AccountInfo, Config, LastUsage};
 use crate::win::{self, MenuItem};
 use crate::worker::{self, Cmd, Snapshot, Status};
@@ -29,6 +30,7 @@ const ID_USE_LIVE: u32 = 2;
 const ID_AUTOSTART: u32 = 3;
 const ID_QUIT: u32 = 4;
 const ID_SOUND: u32 = 5;
+const ID_HOOKS: u32 = 6;
 
 pub struct App {
     cfg: Config,
@@ -47,21 +49,22 @@ pub struct App {
     /// Nível da última leitura nova; começa em `Low` para que um app que abre
     /// já no âmbar ou no vermelho toque o aviso na primeira leitura.
     alert_level: Level,
+    /// Eventos dos hooks do Claude Code (terminou / precisa de você).
+    hooks: Receiver<hook::Event>,
 }
 
 enum View {
     Message(&'static str),
-    Bar {
-        pct: f64,
-        right: String,
-    },
+    Bar { pct: f64, right: String },
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, cfg: Config) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let (tx, rx) = worker::spawn(cc.egui_ctx.clone(), cfg.refresh_secs);
+        let hooks = hook::listen(cc.egui_ctx.clone());
         Self {
+            hooks,
             usage: cfg.last.clone(),
             account: cfg.account.clone(),
             width_pt: geom::clamp_width(cfg.width_pt.unwrap_or(geom::DEFAULT_WIDTH)),
@@ -78,6 +81,10 @@ impl App {
     }
 
     fn drain(&mut self) {
+        // Um som por rajada: se vários eventos chegaram juntos, toca o último.
+        if let Some(ev) = self.hooks.try_iter().last() {
+            win::play_wav(alert::hook_sound(ev));
+        }
         let mut dirty = false;
         while let Ok(s) = self.rx.try_recv() {
             self.status = s.status;
@@ -220,7 +227,11 @@ impl App {
 
         match self.view(rect.width() >= WIDE) {
             View::Message(text) => {
-                let color = if self.status == Status::Loading { MUTED } else { WARN };
+                let color = if self.status == Status::Loading {
+                    MUTED
+                } else {
+                    WARN
+                };
                 painter.text(bar.center(), Align2::CENTER_CENTER, text, font, color);
             }
             View::Bar { pct, right } => {
@@ -241,7 +252,10 @@ impl App {
                     }
                 };
                 let left = fmt::percent(pct);
-                let lw = painter.layout_no_wrap(left.clone(), font.clone(), Color32::WHITE).size().x;
+                let lw = painter
+                    .layout_no_wrap(left.clone(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x;
                 let lx = bar.left() + 6.0;
                 painter.text(
                     egui::pos2(lx, bar.center().y),
@@ -250,7 +264,10 @@ impl App {
                     font.clone(),
                     ink(lx, lx + lw),
                 );
-                let rw = painter.layout_no_wrap(right.clone(), font.clone(), Color32::WHITE).size().x;
+                let rw = painter
+                    .layout_no_wrap(right.clone(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x;
                 let rx = bar.right() - 6.0;
                 painter.text(
                     egui::pos2(rx, bar.center().y),
@@ -296,10 +313,16 @@ impl App {
             )
         });
         let updated = self.usage.as_ref().map(|u| {
-            format!("Atualizado às {}", u.fetched_at.with_timezone(&Local).format("%H:%M"))
+            format!(
+                "Atualizado às {}",
+                u.fetched_at.with_timezone(&Local).format("%H:%M")
+            )
         });
         let warn = self.warn.clone();
         let autostart = win::autostart_enabled();
+        let hooks_on = hook::read_settings()
+            .map(|s| hook::is_installed(&s, &hook::current_exe()))
+            .unwrap_or(false);
 
         let mut items = vec![MenuItem::Info(&email)];
         for line in [&plan, &reset, &updated, &warn].into_iter().flatten() {
@@ -307,20 +330,37 @@ impl App {
         }
         items.extend([
             MenuItem::Separator,
-            MenuItem::Action { id: ID_REFRESH, text: "Atualizar agora", checked: false },
+            MenuItem::Action {
+                id: ID_REFRESH,
+                text: "Atualizar agora",
+                checked: false,
+            },
             MenuItem::Action {
                 id: ID_USE_LIVE,
                 text: "Usar a conta atual do Claude Code",
                 checked: false,
             },
-            MenuItem::Action { id: ID_AUTOSTART, text: "Iniciar com o Windows", checked: autostart },
+            MenuItem::Action {
+                id: ID_AUTOSTART,
+                text: "Iniciar com o Windows",
+                checked: autostart,
+            },
             MenuItem::Action {
                 id: ID_SOUND,
                 text: "Avisos sonoros",
                 checked: self.cfg.sound_alerts,
             },
+            MenuItem::Action {
+                id: ID_HOOKS,
+                text: "Avisar quando o Claude Code terminar",
+                checked: hooks_on,
+            },
             MenuItem::Separator,
-            MenuItem::Action { id: ID_QUIT, text: "Sair", checked: false },
+            MenuItem::Action {
+                id: ID_QUIT,
+                text: "Sair",
+                checked: false,
+            },
         ]);
 
         match win::popup_menu(hwnd, &items) {
@@ -339,6 +379,11 @@ impl App {
             ID_SOUND => {
                 self.cfg.sound_alerts = !self.cfg.sound_alerts;
                 self.cfg.save();
+            }
+            ID_HOOKS => {
+                if let Err(e) = toggle_hooks(!hooks_on) {
+                    log::error!("hooks do Claude Code: {e}");
+                }
             }
             ID_AUTOSTART => {
                 if let Err(e) = win::set_autostart(!autostart) {
@@ -365,6 +410,17 @@ impl App {
             TOPMOST_EVERY
         }
     }
+}
+
+/// Liga ou desliga os hooks no settings.json do Claude Code.
+fn toggle_hooks(on: bool) -> Result<(), String> {
+    let mut settings = hook::read_settings()?;
+    if on {
+        hook::install(&mut settings, &hook::current_exe())?;
+    } else {
+        hook::uninstall(&mut settings);
+    }
+    hook::write_settings(&settings)
 }
 
 impl eframe::App for App {

@@ -5,6 +5,7 @@ mod app;
 mod auth;
 mod fmt;
 mod geom;
+mod hook;
 mod store;
 mod usage;
 mod win;
@@ -13,6 +14,13 @@ mod worker;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    // Chamado pelos hooks do Claude Code: só sinaliza a barra e sai, antes de
+    // log e instância única.
+    if let Some(ev) = hook::parse_args(std::env::args().skip(1)) {
+        hook::signal(ev);
+        return Ok(());
+    }
+
     store::init_log();
     std::panic::set_hook(Box::new(|info| log::error!("pânico: {info}")));
 

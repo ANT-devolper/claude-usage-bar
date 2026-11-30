@@ -28,6 +28,7 @@ Módulos de apoio:
 - `win.rs`: tudo que é Win32 (mutex de instância única, janela tool/topmost, menu popup, autostart no registro, DPAPI `protect`/`unprotect`).
 - `geom.rs`: largura em pontos lógicos, independente de DPI (guardar pixels físicos fazia a janela crescer 25% a cada abertura em monitor 125%).
 - `alert.rs`: avisos sonoros. `App::drain` compara o nível da leitura nova com o anterior (`on_reading`) e toca só quando sobe; os WAVs são sintetizados em código e tocados da memória por `win::play_wav` (`PlaySoundW`). `cargo test plays_both_sounds -- --ignored` toca os dois para conferir de ouvido.
+- `hook.rs`: avisos dos hooks `Stop`/`Notification` do Claude Code. O hook roda o próprio exe com `--hook stop|notification` (tratado no começo de `main`, antes de log e instância única), que só sinaliza um evento nomeado Win32 (`Local\UsageBarRs.*`); a barra escuta numa thread e `App::drain` toca o som (`alert::hook_sound`). O mesmo módulo instala/remove os hooks em `~/.claude/settings.json` (item do menu), preservando as outras chaves e usando `/` no caminho do comando (Git Bash trata `\` como escape).
 - `fmt.rs`: porcentagem, tempo restante e cores por nível (<50% azul, 50–84% âmbar, ≥85% vermelho).
 
 ## Commits

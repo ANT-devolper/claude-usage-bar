@@ -24,6 +24,17 @@ const RED: &[Tone] = &[
     (1400.0, 150),
 ];
 
+/// Claude Code terminou: subida curta e suave.
+const DONE: &[Tone] = &[(784.0, 110), (0.0, 40), (1047.0, 180)];
+/// Claude Code precisa de você: dois toques iguais e uma nota mais alta.
+const ATTENTION: &[Tone] = &[
+    (880.0, 100),
+    (0.0, 60),
+    (880.0, 100),
+    (0.0, 60),
+    (1175.0, 200),
+];
+
 /// Qual aviso tocar ao passar de `prev` para `now`: só quando o nível sobe e
 /// só o do nível novo (Low→High toca apenas o vermelho).
 pub fn on_reading(prev: Level, now: Level) -> Option<Level> {
@@ -85,6 +96,17 @@ pub fn sound(level: Level) -> Option<&'static [u8]> {
     }
 }
 
+/// O som de um hook do Claude Code.
+pub fn hook_sound(ev: crate::hook::Event) -> &'static [u8] {
+    use crate::hook::Event;
+    static DONE_WAV: OnceLock<Vec<u8>> = OnceLock::new();
+    static ATTENTION_WAV: OnceLock<Vec<u8>> = OnceLock::new();
+    match ev {
+        Event::Stop => DONE_WAV.get_or_init(|| wav(DONE, 0.4)),
+        Event::Notification => ATTENTION_WAV.get_or_init(|| wav(ATTENTION, 0.55)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,11 +152,30 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "toca de verdade: cargo test plays_both_sounds -- --ignored"]
-    fn plays_both_sounds() {
+    fn hook_sounds_differ_from_each_other_and_from_usage_alerts() {
+        use crate::hook::Event;
+        let done = hook_sound(Event::Stop);
+        let attention = hook_sound(Event::Notification);
+        assert_ne!(done, attention);
+        for usage in [sound(Level::Mid).unwrap(), sound(Level::High).unwrap()] {
+            assert_ne!(done, usage);
+            assert_ne!(attention, usage);
+        }
+    }
+
+    #[test]
+    #[ignore = "toca de verdade: cargo test plays_all_sounds -- --ignored"]
+    fn plays_all_sounds() {
+        use crate::hook::Event;
         // Síncrono aqui só para o teste esperar o fim de cada som.
-        for (level, wait) in [(Level::Mid, 1500), (Level::High, 2500)] {
-            crate::win::play_wav(sound(level).unwrap());
+        let all = [
+            (sound(Level::Mid).unwrap(), 1500),
+            (sound(Level::High).unwrap(), 2500),
+            (hook_sound(Event::Stop), 1500),
+            (hook_sound(Event::Notification), 1500),
+        ];
+        for (wav, wait) in all {
+            crate::win::play_wav(wav);
             std::thread::sleep(std::time::Duration::from_millis(wait));
         }
     }
