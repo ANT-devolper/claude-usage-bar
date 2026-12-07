@@ -66,7 +66,10 @@ mod tests {
             let created = pt_to_px(saved, primary);
             let landed = open_on(other, primary, created);
             saved = px_to_pt(landed, other);
-            assert!((saved - DEFAULT_WIDTH).abs() < 0.5, "largura salva derivou para {saved}");
+            assert!(
+                (saved - DEFAULT_WIDTH).abs() < 0.5,
+                "largura salva derivou para {saved}"
+            );
         }
         // E de volta ao principal, sem acumular nada.
         let landed = open_on(primary, other, pt_to_px(saved, other));
@@ -83,7 +86,10 @@ mod tests {
         for _ in 0..3 {
             saved_px = open_on(other, primary, saved_px);
         }
-        assert!(saved_px as f32 > first as f32 * 1.9, "{first} -> {saved_px}");
+        assert!(
+            saved_px as f32 > first as f32 * 1.9,
+            "{first} -> {saved_px}"
+        );
     }
 
     #[test]

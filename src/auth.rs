@@ -112,7 +112,11 @@ pub fn read_live(path: &Path) -> Option<Live> {
         scopes: o
             .get("scopes")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
             .unwrap_or_default(),
         subscription_type: s("subscriptionType"),
         rate_limit_tier: s("rateLimitTier"),
@@ -305,9 +309,16 @@ impl Auth {
     /// Garante um access token válido por mais alguns minutos. Com `force`,
     /// renova mesmo assim (depois de um 401), no máximo uma vez a cada 30 min.
     pub fn ensure_fresh(&mut self, force: bool) -> Result<(), AuthError> {
-        let needs = self.login.as_ref().ok_or(AuthError::NoLogin)?.needs_renewal();
+        let needs = self
+            .login
+            .as_ref()
+            .ok_or(AuthError::NoLogin)?
+            .needs_renewal();
         if force {
-            if self.forced_at.is_some_and(|t| t.elapsed() < FORCED_RENEW_GAP) {
+            if self
+                .forced_at
+                .is_some_and(|t| t.elapsed() < FORCED_RENEW_GAP)
+            {
                 return Err(AuthError::Expired);
             }
             self.forced_at = Some(Instant::now());
@@ -315,9 +326,7 @@ impl Auth {
             return Ok(());
         }
         // O Claude Code pode já ter renovado este mesmo login.
-        if self.sync_from_live(true)
-            && !self.login.as_ref().is_some_and(Login::needs_renewal)
-        {
+        if self.sync_from_live(true) && !self.login.as_ref().is_some_and(Login::needs_renewal) {
             return Ok(());
         }
         self.renew()
@@ -469,7 +478,8 @@ mod tests {
         }
     }
 
-    const LIVE: &str = "\u{feff}{\"claudeAiOauth\":{\"accessToken\":\"at-old\",\"refreshToken\":\"rt-old\",\
+    const LIVE: &str =
+        "\u{feff}{\"claudeAiOauth\":{\"accessToken\":\"at-old\",\"refreshToken\":\"rt-old\",\
         \"expiresAt\":1,\"refreshTokenExpiresAt\":5,\"scopes\":[\"user:inference\"]},\
         \"organizationUuid\":\"org-1\",\"mcpOAuth\":{\"srv\":{\"token\":\"keep\"}}}";
 
@@ -496,7 +506,10 @@ mod tests {
     fn write_back_leaves_other_chain_alone() {
         let p = temp_file("other");
         std::fs::write(&p, LIVE).unwrap();
-        assert_eq!(write_back_live(&p, "rt-different", &login("rt-new")), Ok(false));
+        assert_eq!(
+            write_back_live(&p, "rt-different", &login("rt-new")),
+            Ok(false)
+        );
         assert_eq!(std::fs::read_to_string(&p).unwrap(), LIVE);
         let _ = std::fs::remove_file(&p);
     }
@@ -523,8 +536,14 @@ mod tests {
 
     #[test]
     fn plan_labels() {
-        assert_eq!(plan_label(Some("default_claude_max_20x"), Some("max")).as_deref(), Some("Max 20x"));
-        assert_eq!(plan_label(Some("default_claude_max_5x"), None).as_deref(), Some("Max 5x"));
+        assert_eq!(
+            plan_label(Some("default_claude_max_20x"), Some("max")).as_deref(),
+            Some("Max 20x")
+        );
+        assert_eq!(
+            plan_label(Some("default_claude_max_5x"), None).as_deref(),
+            Some("Max 5x")
+        );
         assert_eq!(plan_label(None, Some("pro")).as_deref(), Some("Pro"));
         assert_eq!(plan_label(None, None), None);
     }
